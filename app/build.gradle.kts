@@ -15,8 +15,8 @@ android {
         applicationId = "id.rwi.scanpdfin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5.0"
+        versionCode = 9
+        versionName = "0.5.2"
         resourceConfigurations += setOf("in", "en")
         // OpenCV berisi pustaka native per prosesor; HP Android modern cukup arm64 + armv7.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
