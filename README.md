@@ -34,7 +34,7 @@ Tiga menu utama: **Scan**, **PDF**, dan **Kecilkan PDF**.
 | ✏️ **Ubah tulisan di PDF** | Ketuk tulisan di PDF lalu ganti; ukuran, tebal, dan warna tulisan aslinya ikut. Pada PDF hasil scan, tutup tulisan lama lalu ketik di atasnya. |
 | ✍️ **Tanda tangan & coretan** | Simpan tanda tangan, tempel di halaman, tambah teks, pena, dan stabilo. |
 | 📑 **Atur halaman** | Tahan lalu geser untuk mengurutkan. Sisipkan, putar, hapus, pisahkan halaman, dan gabungkan beberapa PDF jadi satu. |
-| 📖 **Baca & slide show** | Mode gulir atau per halaman, slide show layar penuh, perbesar dengan cubit dua jari. |
+| 📖 **Baca & slide show** | Mode gulir atau per halaman, slide show layar penuh. Cubit dua jari untuk memperbesar tepat di titik yang dicubit, juga saat mengedit PDF dan mengecek hasil scan. |
 | 🗜️ **Kecilkan PDF** | Banyak berkas sekaligus. Tingkat Ringan dan Sedang hanya mengecilkan gambar, jadi teks tetap tajam dan bisa dicari; cocok untuk dikirim lewat WhatsApp. |
 | 🔒 **Kunci PDF** | Simpan salinan berkata sandi (AES-256). |
 | 📂 **Pembuka PDF** | Bisa dipilih saat membuka PDF dari aplikasi lain, atau dijadikan pembuka bawaan. |
@@ -43,7 +43,7 @@ Tiga menu utama: **Scan**, **PDF**, dan **Kecilkan PDF**.
 
 APK Android tersedia di **[situs Vibe Coder's Project](https://vibecoder-rizki.rizkiismadani.workers.dev/#scanpdfin)**. Aplikasi dipasang di luar Play Store: buka berkas APK, lalu izinkan pemasangan dari sumber ini.
 
-> Versi saat ini 0.5.0 (uji coba). Ubah tulisan hanya berlaku untuk PDF yang tulisannya bisa dibaca, bukan PDF berupa gambar. Tingkat Kecilkan **Kuat** mengubah halaman menjadi gambar, sehingga teksnya tidak bisa dicari lagi.
+> Versi saat ini 0.5.2 (uji coba). Ubah tulisan hanya berlaku untuk PDF yang tulisannya bisa dibaca, bukan PDF berupa gambar. Tingkat Kecilkan **Kuat** mengubah halaman menjadi gambar, sehingga teksnya tidak bisa dicari lagi.
 
 ## Membangun dari kode sumber
 
