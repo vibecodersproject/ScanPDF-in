@@ -98,7 +98,9 @@ private fun FitPage(vm: AppViewModel, file: File, index: Int, maxW: Dp, maxH: Dp
     val w = if (ratio > boxRatio) maxW else maxH * ratio
     val h = w / ratio
     val px = with(LocalDensity.current) { (w * sharp).toPx() }.roundToInt().coerceIn(200, 2600)
-    val bmp by produceState<Bitmap?>(initialValue = null, file, index, px) { value = vm.pdf.engine.render(file, index, px) }
+    // gambar lama tetap tampil selama versi lebih tajam (saat diperbesar) dirender: tidak berkedip
+    var bmp by remember(file, index) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(file, index, px) { vm.pdf.engine.render(file, index, px)?.let { bmp = it } }
     Box(modifier.size(w, h).background(Color.White), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) Image(b.asImageBitmap(), "Halaman ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
@@ -176,8 +178,11 @@ fun SlideShowDialog(
 
     // ganti halaman otomatis; berhenti di halaman terakhir. Dipicu settledPage (halaman yang sudah diam)
     // dan animasi dijalankan di scope terpisah agar tidak terputus di tengah geseran.
-    LaunchedEffect(playing, pager.settledPage, seconds) {
-        if (!playing) return@LaunchedEffect
+    // cubit untuk memperbesar; selama diperbesar halaman tidak berganti otomatis (lanjut lagi setelah kembali 100%)
+    val zoom = remember { ZoomState(maxScale = 5f) }
+    LaunchedEffect(pager.settledPage) { zoom.reset() }
+    LaunchedEffect(playing, pager.settledPage, seconds, zoom.zoomed) {
+        if (!playing || zoom.zoomed) return@LaunchedEffect
         delay(seconds * 1000L)
         val p = pager.settledPage
         if (p < pageCount - 1) scope.launch { pager.animateScrollToPage(p + 1) } else { playing = false; controls = true }
@@ -211,20 +216,40 @@ fun SlideShowDialog(
             // ketukan dibaca di pembungkus pager agar usap kiri/kanan tetap jalan
             HorizontalPager(
                 state = pager, beyondViewportPageCount = 1, key = { "slide-${file.name}-$it" },
-                modifier = Modifier.fillMaxSize().pointerInput(pageCount, third) {
-                    detectTapGestures { o ->
-                        touched++
-                        when {
-                            o.x < third -> go(pager.currentPage - 1)
-                            o.x > third * 2 -> go(pager.currentPage + 1)
-                            else -> controls = !controls
+                userScrollEnabled = !zoom.zoomed,
+                modifier = Modifier.fillMaxSize()
+                    .pinchZoom(zoom, panWithOneFinger = true)
+                    .pointerInput(pageCount, third) {
+                        detectTapGestures(
+                            onDoubleTap = { p -> touched++; zoom.toggle(p, size.width, size.height) },
+                        ) { o ->
+                            touched++
+                            when {
+                                // saat diperbesar, ketuk sisi tidak memindah halaman (agar tidak lepas saat menggeser)
+                                zoom.zoomed -> controls = !controls
+                                o.x < third -> go(pager.currentPage - 1)
+                                o.x > third * 2 -> go(pager.currentPage + 1)
+                                else -> controls = !controls
+                            }
                         }
-                    }
-                },
+                    },
             ) { i ->
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    FitPage(vm, file, i, maxWidth, maxHeight, sharp = 1f)
+                    val cur = i == pager.currentPage
+                    FitPage(
+                        vm, file, i, maxWidth, maxHeight, sharp = if (cur && zoom.scale > 1.5f) 2f else 1f,
+                        modifier = if (cur) Modifier.zoomContent(zoom) else Modifier,
+                    )
                 }
+            }
+            if (zoom.zoomed) Surface(
+                color = Color.Black.copy(alpha = 0.6f), contentColor = Color.White, shape = RoundedCornerShape(50),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp).clickable { zoom.reset() },
+            ) {
+                Text(
+                    "${(zoom.scale * 100).toInt()}% • slide berhenti sementara • ketuk untuk 100%",
+                    Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall,
+                )
             }
             AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
                 Row(

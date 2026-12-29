@@ -24,6 +24,9 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import id.rwi.scanpdfin.Capture
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -76,7 +79,8 @@ fun ColorScreen(vm: AppViewModel) {
     val n = s.captures.size
     // geser kiri/kanan untuk melihat hasil tiap foto; tombol Atur batas/Putar berlaku untuk foto yang tampil
     val pager = rememberPagerState(initialPage = s.index.coerceIn(0, n - 1)) { n }
-    LaunchedEffect(pager.settledPage) { if (pager.settledPage != s.index) vm.selectCapture(pager.settledPage) }
+    val zoom = remember { ZoomState(maxScale = 4f) }
+    LaunchedEffect(pager.settledPage) { zoom.reset(); if (pager.settledPage != s.index) vm.selectCapture(pager.settledPage) }
     LaunchedEffect(s.index, n) { if (s.index in 0 until n && s.index != pager.currentPage) pager.scrollToPage(s.index) }
     val scope = rememberCoroutineScope()
 
@@ -119,9 +123,16 @@ fun ColorScreen(vm: AppViewModel) {
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).background(Color(0xFF2B2B2B))) {
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { s.captures.getOrNull(it)?.id ?: it }) { i ->
+            // cubit untuk memeriksa hasil lebih dekat; saat diperbesar satu jari menggeser gambar (bukan pindah halaman)
+            HorizontalPager(
+                state = pager, beyondViewportPageCount = 1, key = { s.captures.getOrNull(it)?.id ?: it },
+                userScrollEnabled = !zoom.zoomed,
+                modifier = Modifier.fillMaxSize().clipToBounds()
+                    .pinchZoom(zoom, panWithOneFinger = true)
+                    .pointerInput(zoom) { detectTapGestures(onDoubleTap = { p -> zoom.toggle(p, size.width, size.height) }) },
+            ) { i ->
                 val cap = s.captures.getOrNull(i)
-                if (cap != null) CapturePreview(cap, filter)
+                if (cap != null) CapturePreview(cap, filter, if (i == pager.currentPage) Modifier.zoomContent(zoom) else Modifier)
             }
             if (n > 1) {
                 Surface(
@@ -147,7 +158,7 @@ fun ColorScreen(vm: AppViewModel) {
 
 /** Hasil satu foto: diluruskan sekali per bingkai, lalu tiap mode dicache selama halaman ini tampil. */
 @Composable
-private fun CapturePreview(cap: Capture, filter: FilterMode) {
+private fun CapturePreview(cap: Capture, filter: FilterMode, imageModifier: Modifier = Modifier) {
     var warped by remember(cap.id, cap.version, cap.corners) { mutableStateOf<Bitmap?>(null) }
     val cache = remember(cap.id, cap.version, cap.corners) { mutableMapOf<FilterMode, Bitmap>() }
     var shown by remember(cap.id, cap.version, cap.corners) { mutableStateOf<Bitmap?>(null) }
@@ -182,7 +193,7 @@ private fun CapturePreview(cap: Capture, filter: FilterMode) {
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val b = shown
-        if (b != null) Image(b.asImageBitmap(), contentDescription = "Pratinjau hasil", modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 36.dp), contentScale = ContentScale.Fit)
+        if (b != null) Image(b.asImageBitmap(), contentDescription = "Pratinjau hasil", modifier = Modifier.fillMaxSize().then(imageModifier).padding(horizontal = 12.dp, vertical = 36.dp), contentScale = ContentScale.Fit)
         if (failed) Text("Foto ini tidak bisa dibaca", color = Color.White)
         else if (working) CircularProgressIndicator()
     }

@@ -118,6 +118,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -310,10 +312,20 @@ fun PdfReaderScreen(vm: AppViewModel, startPage: Int) {
     val countState = rememberUpdatedState(d.pageCount)
     val list = remember(paged) { LazyListState(anchor.coerceIn(0, lastIndex)) }
     val pager = remember(paged) { PagerState(anchor.coerceIn(0, lastIndex)) { countState.value } }
-    val current = (if (paged) pager.currentPage else list.firstVisibleItemIndex).coerceIn(0, lastIndex)
+    val zoom = remember { ZoomState(maxScale = 5f) }
+    // saat diperbesar hanya sebagian daftar yang tampak: halaman sekarang = yang ada di tengah layar
+    val scrolledPage by remember(list, zoom) {
+        derivedStateOf {
+            if (!zoom.zoomed) list.firstVisibleItemIndex else {
+                val info = list.layoutInfo
+                val y = info.viewportSize.height / 2f - zoom.offset.y / zoom.scale + info.viewportStartOffset
+                info.visibleItemsInfo.lastOrNull { it.offset <= y }?.index ?: list.firstVisibleItemIndex
+            }
+        }
+    }
+    val current = (if (paged) pager.currentPage else scrolledPage).coerceIn(0, lastIndex)
     LaunchedEffect(d.id, current) { vm.pdf.readerPage = d.id to current }
     var slideShow by remember { mutableStateOf(false) }
-    var zoom by remember { mutableFloatStateOf(1f) }
     var menu by remember { mutableStateOf(false) }
     var exitAsk by remember { mutableStateOf(false) }
     var renameAsk by remember { mutableStateOf(false) }
@@ -325,11 +337,13 @@ fun PdfReaderScreen(vm: AppViewModel, startPage: Int) {
     fun jumpTo(p: Int) {
         val n = p.coerceIn(0, lastIndex)
         anchor = n
+        zoom.reset() // saat diperbesar, geseran zoom membuat awal halaman tujuan berada di luar layar
         scope.launch { if (paged) pager.scrollToPage(n) else list.scrollToItem(n) }
     }
     fun setPaged(p: Boolean) {
         if (p == paged) return
         anchor = current // state baru (remember(paged)) mulai dari halaman yang sedang dibaca
+        zoom.reset()
         vm.updateSettings { it.copy(readPaged = p) }
         vm.toast(if (p) "Mode baca: per halaman (usap kiri/kanan)" else "Mode baca: gulir bersambung")
     }
@@ -394,41 +408,31 @@ fun PdfReaderScreen(vm: AppViewModel, startPage: Int) {
             PagedPdfView(vm, d.file, pager, Modifier.fillMaxSize().padding(padding).background(Color(0xFF3A3A3A)))
             return@Scaffold
         }
+        // sama seperti Slide show & Tampilan: cubit membesar di titik dua jari, satu jari menggeser ke samping
+        // (gulir naik/turun tetap milik daftar halaman), ketuk dua kali = perbesar/100%
         BoxWithConstraints(
-            Modifier.fillMaxSize().padding(padding).background(Color(0xFF3A3A3A))
-                .pointerInput(Unit) {
-                    // cubit dua jari = perbesar; satu jari dibiarkan untuk gulir
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            if (ev.changes.count { it.pressed } >= 2) {
-                                zoom = (zoom * ev.calculateZoom()).coerceIn(1f, 4f)
-                                ev.changes.forEach { it.consume() }
-                            }
-                        } while (ev.changes.any { it.pressed })
-                    }
-                },
+            Modifier.fillMaxSize().padding(padding).background(Color(0xFF3A3A3A)).clipToBounds()
+                .pinchZoom(zoom, panXWithOneFinger = true)
+                .zoomEdgeScroll(zoom)
+                .pointerInput(zoom) { detectTapGestures(onDoubleTap = { p -> zoom.toggle(p, size.width, size.height) }) },
         ) {
             val baseW = maxWidth
             val density = LocalDensity.current
-            // tingkat render dibulatkan per 50%: saat dicubit, halaman tidak dirender ulang di setiap gerakan
-            val renderZoom = (kotlin.math.ceil(zoom * 2f) / 2f).coerceAtLeast(1f)
+            // halaman dirender lebih tajam saat diperbesar (dibulatkan per 50% agar tidak dirender tiap gerakan)
+            val renderZoom = (kotlin.math.ceil(zoom.scale * 2f) / 2f).coerceIn(1f, 3f)
             val widthPx = with(density) { (baseW * renderZoom).toPx() }.roundToInt()
-            Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                LazyColumn(
-                    state = list, modifier = Modifier.width(baseW * zoom).fillMaxHeight(),
-                    contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(d.pageCount, key = { "${d.file.name}-$it" }) { i ->
-                        PdfPageImage(vm, d.file, i, (widthPx - 16).coerceIn(200, 2600), Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-                    }
+            LazyColumn(
+                state = list, modifier = Modifier.fillMaxSize().zoomContent(zoom),
+                contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(d.pageCount, key = { "${d.file.name}-$it" }) { i ->
+                    PdfPageImage(vm, d.file, i, (widthPx - 16).coerceIn(200, 2600), Modifier.fillMaxWidth().padding(horizontal = 8.dp))
                 }
             }
-            if (zoom > 1.01f) Surface(
+            if (zoom.zoomed) Surface(
                 color = Color.Black.copy(alpha = 0.6f), contentColor = Color.White, shape = RoundedCornerShape(50),
-                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clickable { zoom = 1f },
-            ) { Text("${(zoom * 100).roundToInt()}% • ketuk untuk 100%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall) }
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clickable { zoom.reset() },
+            ) { Text("${(zoom.scale * 100).roundToInt()}% • ketuk untuk 100%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall) }
         }
     }
 
@@ -485,7 +489,9 @@ fun PdfPageImage(vm: AppViewModel, file: File, index: Int, widthPx: Int, modifie
     val ratio by produceState(initialValue = 0.707f, file, index) {
         value = runCatching { vm.pdf.engine.pageSize(file, index).let { (w, h) -> w / h } }.getOrDefault(0.707f)
     }
-    val bmp by produceState<Bitmap?>(initialValue = null, file, index, widthPx) { value = vm.pdf.engine.render(file, index, widthPx) }
+    // gambar lama tetap tampil selama versi lebih tajam (saat diperbesar) dirender: tidak berkedip
+    var bmp by remember(file, index) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(file, index, widthPx) { vm.pdf.engine.render(file, index, widthPx)?.let { bmp = it } }
     Box(modifier.aspectRatio(ratio).background(Color.White)) {
         val b = bmp
         if (b != null) Image(b.asImageBitmap(), contentDescription = "Halaman ${index + 1}", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)

@@ -78,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -140,6 +141,7 @@ fun PdfEditScreen(vm: AppViewModel, startPage: Int, start: String = "edit") {
     var allPages by remember { mutableStateOf(setOf<String>()) } // id stempel yang dipasang di semua halaman
     var tool by remember { mutableStateOf(if (start == "edit") Tool.UBAH else Tool.PILIH) }
     var shownBmp by remember { mutableStateOf<Bitmap?>(null) }
+    val zoom = remember { ZoomState(maxScale = 5f) }
     var replaceAsk by remember { mutableStateOf<ReplaceAsk?>(null) }
     var inkColor by remember { mutableStateOf(inkColors[0]) }
     var selected by remember { mutableStateOf<String?>(null) }
@@ -147,7 +149,7 @@ fun PdfEditScreen(vm: AppViewModel, startPage: Int, start: String = "edit") {
     var drawSig by remember { mutableStateOf(false) }
     var textAsk by remember { mutableStateOf(start == "teks") }
     var exitAsk by remember { mutableStateOf(false) }
-    fun goPage(p: Int) { if (p in 0 until d.pageCount) { page = p; selected = null } }
+    fun goPage(p: Int) { if (p in 0 until d.pageCount) { page = p; selected = null; zoom.reset() } }
 
     val pageSize by produceState(initialValue = 595f to 842f, d.file, page) { value = runCatching { vm.pdf.engine.pageSize(d.file, page) }.getOrDefault(595f to 842f) }
     val (pw, ph) = pageSize
@@ -246,15 +248,23 @@ fun PdfEditScreen(vm: AppViewModel, startPage: Int, start: String = "edit") {
             }
         },
     ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).background(Color(0xFF3A3A3A)).padding(12.dp), contentAlignment = Alignment.Center) {
+        // cubit dua jari = perbesar/perkecil & geser; satu jari tetap untuk alat (pena, geser, ketuk tulisan)
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(padding).background(Color(0xFF3A3A3A)).clipToBounds().padding(12.dp).pinchZoom(zoom),
+            contentAlignment = Alignment.Center,
+        ) {
             val density = LocalDensity.current
             val ratio = pw / ph
             val boxRatio = maxWidth / maxHeight
             val wDp = if (ratio > boxRatio) maxWidth else maxHeight * ratio
-            val renderPx = with(density) { wDp.toPx() }.roundToInt().coerceIn(300, 2200)
-            val bmp by produceState<Bitmap?>(initialValue = null, d.file, page, renderPx) { value = null; value = vm.pdf.engine.render(d.file, page, renderPx) }
+            // saat diperbesar halaman dirender lebih tajam (dibulatkan per 1x agar tidak dirender tiap gerakan)
+            val sharp = if (zoom.scale > 1.4f) kotlin.math.ceil(zoom.scale).coerceAtMost(3f) else 1f
+            val renderPx = (with(density) { wDp.toPx() } * sharp).roundToInt().coerceIn(300, 2400)
+            // gambar lama tetap tampil selama versi tajam dirender (tidak berkedip); kosong hanya saat pindah halaman
+            var bmp by remember(d.file, page) { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(d.file, page, renderPx) { vm.pdf.engine.render(d.file, page, renderPx)?.let { bmp = it } }
             SideEffect { shownBmp = bmp }
-            Box(Modifier.width(wDp).aspectRatio(ratio).background(Color.White)) {
+            Box(Modifier.width(wDp).aspectRatio(ratio).zoomContent(zoom).background(Color.White)) {
                 bmp?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) } ?: CircularProgressIndicator(Modifier.align(Alignment.Center))
                 AnnotLayer(
                     annots = annots, page = page, pageWidthPt = pw, tool = tool, inkColor = inkColor,
@@ -281,6 +291,10 @@ fun PdfEditScreen(vm: AppViewModel, startPage: Int, start: String = "edit") {
                 }
                 Text(hint, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
             }
+            if (zoom.zoomed) Surface(
+                color = Color.Black.copy(alpha = 0.6f), contentColor = Color.White, shape = RoundedCornerShape(50),
+                modifier = Modifier.align(Alignment.BottomEnd).clickable { zoom.reset() },
+            ) { Text("${(zoom.scale * 100).roundToInt()}% • ketuk untuk 100%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall) }
         }
     }
 
@@ -463,6 +477,8 @@ private fun AnnotLayer(
                 }
                 live.clear()
             },
+            // jari kedua menyusul (cubit): kotak yang sedang ditarik dibatalkan
+            onDragCancel = { live.clear() },
         )
     }
     else Modifier.pointerInput(page, tool, inkColor) {
@@ -479,6 +495,8 @@ private fun AnnotLayer(
                 }
                 live.clear()
             },
+            // jari kedua menyusul (cubit): coretan yang baru dimulai tidak ikut disimpan
+            onDragCancel = { live.clear() },
         )
     }
 
